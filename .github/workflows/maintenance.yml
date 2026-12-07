@@ -1,0 +1,88 @@
+# Active maintenance check for the book: renders every chapter on current R and current
+# CRAN packages every 8 weeks, so a package release that breaks a declaration is found
+# within two months rather than at the next push. It renders only; publishing stays with
+# render-quarto.yml, so a scheduled run never changes the live site.
+#
+# Same pattern as the active-maintenance-aec repositories (active-maintenance-aec/maintenance):
+# the gate runs weekly and keeps the schedule alive (GitHub disables a schedule after 60
+# days without repository activity), and lets the render through only in this
+# repository's week of the cycle. A manual dispatch always renders.
+name: maintenance
+
+on:
+  schedule:
+    - cron: "47 6 * * 6"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+env:
+  PHASE: 1
+  CYCLE: 8
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.week.outputs.run }}
+    steps:
+      - name: Keep the schedule alive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method PUT "repos/${{ github.repository }}/actions/workflows/maintenance.yml/enable"
+
+      - name: Decide whether this is the repository's week
+        id: week
+        run: |
+          week=$(( $(date -u +%s) / 604800 % CYCLE ))
+          echo "Cycle week $week; this repository checks in week $PHASE."
+          if [ "${{ github.event_name }}" != "schedule" ] || [ "$week" -eq "$PHASE" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  check:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Quarto
+        uses: quarto-dev/quarto-actions/setup@v2
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install R
+        uses: r-lib/actions/setup-r@v2
+        with:
+          extra-repositories: https://rpolars.r-universe.dev
+
+      - name: Install pandoc
+        uses: r-lib/actions/setup-pandoc@v2
+
+      - name: Install packages
+        uses: r-lib/actions/setup-r-dependencies@v2
+
+      - name: Prep Dropbox files
+        run: |
+          mkdir -p ~/Dropbox/DeclareDesign_book_rfiles
+          wget -O ~/Dropbox/files.zip https://www.dropbox.com/sh/fqjlu8k90sx6kv8/AADcmSxqO35f4LEvHyJjl1Dwa?dl=1
+          unzip ~/Dropbox/files.zip -d ~/Dropbox/DeclareDesign_book_rfiles -x /
+
+      - name: Render, without publishing
+        run: quarto render --to html
+
+      - name: Record package versions
+        if: always()
+        run: Rscript -e 'ip <- installed.packages()[, c("Package", "Version")]; write.csv(ip, "package_versions.csv", row.names = FALSE)'
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: package-versions
+          path: package_versions.csv
