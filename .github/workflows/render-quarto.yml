@@ -12,7 +12,10 @@ permissions:
 
 jobs:
   build-deploy:
-    runs-on: ubuntu-latest
+    # Pinned 2026-12-07: on ubuntu-26.04 Posit Package Manager serves no binaries yet, so
+    # every package compiled from source and CausalQueries 1.4.7 failed under g++ 15.
+    # Move to ubuntu-latest once P3M serves resolute binaries for the book's packages.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
